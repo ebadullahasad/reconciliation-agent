@@ -1,5 +1,6 @@
 import os
 import uuid
+from functools import lru_cache
 
 import boto3
 
@@ -7,6 +8,7 @@ PRESIGNED_URL_EXPIRY_SECONDS = 300  # 5 minutes
 MAX_UPLOAD_SIZE_BYTES = 10 * 1024 * 1024  # invoices/statements are tiny; generous ceiling
 
 
+@lru_cache(maxsize=1)
 def _client():
     return boto3.client(
         "s3",

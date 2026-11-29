@@ -8,7 +8,8 @@ from app.database import get_db
 from app.models import Invoice, Transaction
 from app.schemas import (
     FinalizeUploadRequest,
-    PresignedUploadRequest,
+    PresignedBatchRequest,
+    PresignedBatchResponse,
     PresignedUploadResponse,
     UploadResponse,
 )
@@ -39,32 +40,41 @@ def _original_filename(object_key: str) -> str:
     return stored_name[33:]
 
 
-@router.post("/request-url", response_model=PresignedUploadResponse)
-def request_upload_url(payload: PresignedUploadRequest):
+@router.post("/request-urls", response_model=PresignedBatchResponse)
+def request_upload_urls(payload: PresignedBatchRequest):
 
     rules = UPLOAD_CATEGORY_RULES[payload.category]
 
-    if payload.content_type not in rules["allowed_content_types"]:
+    problems = []
+    for spec in payload.files:
+        if spec.content_type not in rules["allowed_content_types"]:
+            problems.append(
+                {"filename": spec.filename, "error": f"unsupported content type '{spec.content_type}'"}
+            )
+        suffix = Path(spec.filename).suffix.lower()
+        if suffix not in rules["allowed_suffixes"]:
+            problems.append({"filename": spec.filename, "error": f"unsupported file extension '{suffix}'"})
+
+    if problems:
         raise HTTPException(
             status_code=400,
-            detail=f"unsupported content type '{payload.content_type}' for category '{payload.category}'",
+            detail={"message": f"invalid file(s) for category '{payload.category}'", "files": problems},
         )
 
-    suffix = Path(payload.filename).suffix.lower()
-    if suffix not in rules["allowed_suffixes"]:
-        raise HTTPException(
-            status_code=400,
-            detail=f"unsupported file extension '{suffix}' for category '{payload.category}'",
+    items = []
+    for spec in payload.files:
+        object_key = build_object_key(rules["prefix"], spec.filename)
+        presigned = generate_upload_post(object_key, spec.content_type)
+        items.append(
+            PresignedUploadResponse(
+                filename=spec.filename,
+                object_key=object_key,
+                upload_url=presigned["url"],
+                upload_fields=presigned["fields"],
+            )
         )
 
-    object_key = build_object_key(rules["prefix"], payload.filename)
-    presigned = generate_upload_post(object_key, payload.content_type)
-
-    return PresignedUploadResponse(
-        object_key=object_key,
-        upload_url=presigned["url"],
-        upload_fields=presigned["fields"],
-    )
+    return PresignedBatchResponse(files=items)
 
 
 @router.post("/finalize", response_model=UploadResponse)
