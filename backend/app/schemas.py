@@ -2,9 +2,10 @@ import datetime
 import re
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 SAFE_FILENAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
+MAX_FILES_PER_BATCH = 20
 
 
 class TransactionOut(BaseModel):
@@ -55,8 +56,7 @@ class MatchRunResponse(BaseModel):
     explained: int
 
 
-class PresignedUploadRequest(BaseModel):
-    category: Literal["invoice", "statement"]
+class FileSpec(BaseModel):
     filename: str
     content_type: str
 
@@ -72,10 +72,20 @@ class PresignedUploadRequest(BaseModel):
         return value
 
 
+class PresignedBatchRequest(BaseModel):
+    category: Literal["invoice", "statement"]
+    files: list[FileSpec] = Field(min_length=1, max_length=MAX_FILES_PER_BATCH)
+
+
 class PresignedUploadResponse(BaseModel):
+    filename: str
     object_key: str
     upload_url: str
     upload_fields: dict[str, str]
+
+
+class PresignedBatchResponse(BaseModel):
+    files: list[PresignedUploadResponse]
 
 
 class FinalizeUploadRequest(BaseModel):
