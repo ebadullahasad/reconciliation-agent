@@ -26,14 +26,30 @@ def _closest_candidate(invoice: Invoice, transactions: list[Transaction]) -> Tra
     )
 
 
-def run_matcher(db: Session) -> list[ReconciliationResult]:
-    """Rule-based matching, no LLM. For each invoice: exact amount match within
-    +/-1 day -> "matched"; otherwise -> "needs_review", paired with the closest
-    transaction candidate for the explainer node to reason about later."""
+def _is_open(result: ReconciliationResult | None) -> bool:
+    # Open = never matched, or flagged for review with no human decision yet.
+    return result is None or (result.status == "needs_review" and result.review_status == "pending")
 
-    invoices = db.query(Invoice).order_by(Invoice.invoice_date).all()
+
+def run_matcher(db: Session) -> list[ReconciliationResult]:
+    """Rule-based matching, no LLM. For each open invoice: exact amount match
+    within +/-1 day -> "matched"; otherwise -> "needs_review", paired with the
+    closest transaction candidate for the explainer node to reason about later.
+
+    Runs after every batch, so it only touches open invoices: matched results
+    and anything a human approved or rejected are left alone, and transactions
+    already paired with an approved result can't be claimed again."""
+
+    existing = {r.invoice_id: r for r in db.query(ReconciliationResult).all()}
+    invoices = [
+        i for i in db.query(Invoice).order_by(Invoice.invoice_date).all() if _is_open(existing.get(i.id))
+    ]
     transactions = db.query(Transaction).all()
-    claimed_transaction_ids: set[int] = set()
+    claimed_transaction_ids: set[int] = {
+        r.transaction_id
+        for r in existing.values()
+        if r.transaction_id is not None and r.review_status == "approved"
+    }
 
     results: list[ReconciliationResult] = []
     for invoice in invoices:
@@ -49,20 +65,20 @@ def run_matcher(db: Session) -> list[ReconciliationResult]:
             status = "needs_review"
             transaction_id = closest.id if closest else None
 
-        result = db.query(ReconciliationResult).filter_by(invoice_id=invoice.id).one_or_none()
+        result = existing.get(invoice.id)
         if result is None:
             result = ReconciliationResult(invoice_id=invoice.id)
             db.add(result)
 
-        result.status = status
-        result.transaction_id = transaction_id
-        if status == "matched":
-            # Clear any stale explainer output from a previous run.
+        if status == "matched" or result.transaction_id != transaction_id:
+            # A new pairing makes any earlier explanation stale; the explainer
+            # only fills rows whose reasons are empty, so this re-triggers it.
             result.possible_reasons = None
             result.confidence = None
-            result.review_status = "approved"
-        else:
-            result.review_status = "pending"
+
+        result.status = status
+        result.transaction_id = transaction_id
+        result.review_status = "approved" if status == "matched" else "pending"
 
         results.append(result)
 

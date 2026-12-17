@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pdfplumber
 
+from app.services.dates import date_order, parse_date
+
 # Below this many characters, we assume the PDF has no real text layer
 # (i.e. it's a scanned image) and fall back to OCR instead of regex.
 MIN_TEXT_LAYER_CHARS = 20
@@ -79,9 +81,7 @@ def _parse_amount(raw: str) -> float:
 
 
 def _parse_date(raw: str) -> date:
-    from dateutil import parser as date_parser
-
-    return date_parser.parse(raw, fuzzy=True).date()
+    return parse_date(raw, date_order([raw]), fuzzy=True)
 
 
 def parse_invoice_pdf(path: str) -> dict:

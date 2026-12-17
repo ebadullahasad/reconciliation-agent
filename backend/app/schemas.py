@@ -29,14 +29,6 @@ class InvoiceOut(BaseModel):
     source: str
 
 
-class UploadResponse(BaseModel):
-    filename: str
-    rows_parsed: int
-    rows_inserted: int
-    rows_skipped: int
-    errors: list[str] = []
-
-
 class ReconciliationResultOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -47,13 +39,6 @@ class ReconciliationResultOut(BaseModel):
     possible_reasons: str | None = None
     invoice: InvoiceOut
     transaction: TransactionOut | None = None
-
-
-class MatchRunResponse(BaseModel):
-    invoices_processed: int
-    matched: int
-    needs_review: int
-    explained: int
 
 
 class FileSpec(BaseModel):
@@ -85,9 +70,25 @@ class PresignedUploadResponse(BaseModel):
 
 
 class PresignedBatchResponse(BaseModel):
+    batch_id: str
     files: list[PresignedUploadResponse]
 
 
-class FinalizeUploadRequest(BaseModel):
-    object_key: str
+# What users see. Internal pipeline names (validating, parsing, matching, ...)
+# never leave the backend, so new internal steps don't change this contract.
+class BatchFileStatus(BaseModel):
+    filename: str
+    status: Literal["uploading", "processing", "done", "failed"]
+    rows_inserted: int | None = None  # only once "done", e.g. "40 transactions added"
+    message: str | None = None  # plain-language reason (failed) or note (done)
+
+
+class BatchStatusResponse(BaseModel):
+    batch_id: str
     category: Literal["invoice", "statement"]
+    status: Literal["processing", "action_required", "done", "failed"]
+    message: str | None = None
+    finished: bool  # True on done/failed: the frontend can stop polling
+    total: int
+    failed: int
+    files: list[BatchFileStatus]
